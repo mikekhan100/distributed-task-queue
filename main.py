@@ -73,3 +73,83 @@ async def get_task_status(task_id: str):
         )
         
     return DistributedTask.from_redis_json(task_json)
+
+import asyncio
+from fastapi import WebSocket, WebSocketDisconnect
+
+# Queue Names matching worker/scheduler
+PROCESSING_QUEUE = "tasks:queue:processing"
+DLQ = "tasks:queue:dead_letter"
+DELAYED_SET = "tasks:queue:delayed"
+
+@app.post("/tasks/dlq/replay", status_code=status.HTTP_200_OK)
+async def replay_dlq_tasks():
+    """
+    Operator Endpoint: Pulls all tasks out of the Dead Letter Queue,
+    resets their retry counters, and enqueues them back into the primary loop.
+    """
+    replayed_count = 0
+    
+    # We use a loop to drain the list entirely
+    while True:
+        # LPOP removes and returns the first element of the DLQ list
+        raw_task = r.lpop(DLQ)
+        
+        if not raw_task:
+            break  # Queue is entirely empty
+            
+        try:
+            # Reconstruct and fix the metadata
+            task = DistributedTask.from_redis_json(raw_task)
+            task.status = TaskStatus.PENDING
+            task.retries = 0
+            task.last_error = None
+            
+            # Convert back to JSON
+            updated_task_json = task.to_redis_json()
+            
+            # Atomically update central registry and push to main execution queue
+            pipe = r.pipeline()
+            pipe.hset(TASK_METADATA_KEY, task.task_id, updated_task_json)
+            pipe.rpush(PRIMARY_QUEUE, updated_task_json)
+            pipe.execute()
+            
+            replayed_count += 1
+            
+        except Exception as e:
+            # If an individual serialization fails, don't crash the whole drain process
+            print(f"❌ Failed to parse DLQ task during replay: {str(e)}")
+            continue
+
+    return {
+        "status": "success",
+        "message": f"Successfully replayed {replayed_count} tasks from the DLQ back to the primary queue."
+    }
+
+@app.websocket("/ws/dashboard")
+async def dashboard_websocket(websocket: WebSocket):
+    """
+    Streams live orchestrator metrics to the frontend dashboard 
+    over a persistent WebSocket connection.
+    """
+    await websocket.accept()
+    print("🔌 Dashboard client connected via WebSocket.")
+    
+    try:
+        while True:
+            # 1. Gather live lengths and counts directly from Redis
+            metrics = {
+                "primary_queue_depth": r.llen(PRIMARY_QUEUE),
+                "processing_queue_depth": r.llen(PROCESSING_QUEUE),
+                "delayed_set_count": r.zcard(DELAYED_SET),
+                "dlq_count": r.llen(DLQ),
+            }
+            
+            # 2. Push the metrics dictionary as JSON over the socket
+            await websocket.send_json(metrics)
+            
+            # 3. Broadcast update interval (1 second)
+            await asyncio.sleep(1)
+            
+    except WebSocketDisconnect:
+        print("🔌 Dashboard client disconnected.")

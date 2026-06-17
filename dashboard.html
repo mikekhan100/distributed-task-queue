@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Distributed Task Queue Dashboard</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f4f6f9; margin: 0; padding: 40px; color: #333; }
+        .container { max-width: 1000px; margin: 0 auto; }
+        h1 { color: #1e293b; margin-bottom: 30px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px; margin-bottom: 40px; }
+        .card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; text-align: center; }
+        .card h3 { margin: 0 0 10px 0; color: #64748b; font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; }
+        .card .number { font-size: 36px; font-weight: bold; color: #0f172a; }
+        .card.alert .number { color: #ef4444; }
+        .card.warning .number { color: #f59e0b; }
+        .card.success .number { color: #10b981; }
+        .status-badge { display: inline-block; padding: 6px 12px; background: #e2e8f0; border-radius: 20px; font-size: 14px; font-weight: 500; }
+        .connected { background: #d1fae5; color: #065f46; }
+        .disconnected { background: #fee2e2; color: #991b1b; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+            <h1>🎛️ Task Orchestrator Dashboard</h1>
+            <span id="ws-status" class="status-badge disconnected">Disconnected</span>
+        </div>
+
+        <div class="grid">
+            <div class="card success">
+                <h3>Primary Queue</h3>
+                <div id="primary-depth" class="number">0</div>
+            </div>
+            <div class="card warning">
+                <h3>In-Flight (Processing)</h3>
+                <div id="processing-depth" class="number">0</div>
+            </div>
+            <div class="card">
+                <h3>Delayed (Backoff)</h3>
+                <div id="delayed-count" class="number">0</div>
+            </div>
+            <div class="card alert">
+                <h3>Dead Letter Queue (DLQ)</h3>
+                <div id="dlq-count" class="number">0</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Connect to our FastAPI WebSocket endpoint
+        const socket = new WebSocket("ws://127.0.0.1:8000/ws/dashboard");
+        const statusBadge = document.getElementById("ws-status");
+
+        socket.onopen = () => {
+            statusBadge.textContent = "Live Connected";
+            statusBadge.className = "status-badge connected";
+        };
+
+        socket.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            
+            // Update the DOM dynamically with live metrics
+            document.getElementById("primary-depth").textContent = data.primary_queue_depth;
+            document.getElementById("processing-depth").textContent = data.processing_queue_depth;
+            document.getElementById("delayed-count").textContent = data.delayed_set_count;
+            document.getElementById("dlq-count").textContent = data.dlq_count;
+        };
+
+        socket.onclose = () => {
+            statusBadge.textContent = "Disconnected";
+            statusBadge.className = "status-badge disconnected";
+        };
+    </script>
+</body>
+</html>
