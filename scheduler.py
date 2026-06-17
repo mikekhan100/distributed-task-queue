@@ -16,7 +16,7 @@ def poll_delayed_tasks():
 
     # 1. Fetch tasks from the ZSET where the score is between 0 and 'now'
     # zrangebyscore returns a list of matching JSON strings
-    # We pass withscores=True to inspect the timestamps if needed
+    # Pass withscores=True to inspect the timestamps if needed
     matured_tasks = r.zrangebyscore(DELAYED_SET, 0, now)
 
     if not matured_tasks:
@@ -30,7 +30,7 @@ def poll_delayed_tasks():
             task = DistributedTask.from_redis_json(raw_task)
             
             # Use a Redis transaction (pipeline) to ensure atomicity.
-            # We want to remove it from the ZSET and push it to the list safely.
+            # Want to remove it from the ZSET and push it to the list safely.
             pipe = r.pipeline()
             pipe.zrem(DELAYED_SET, raw_task)
             pipe.rpush(PRIMARY_QUEUE, raw_task)

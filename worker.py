@@ -17,7 +17,7 @@ def execute_job(task: DistributedTask):
     """Simulates real backend processing logic."""
     print(f"🔨 [{task.task_id}] Executing {task.task_type}...")
     
-    # Let's force a failure if the payload contains an error flag for testing
+    # Force a failure if the payload contains an error flag for testing
     if task.payload.get("force_fail") is True:
         raise RuntimeError("Database timeout connection error.")
         
@@ -47,7 +47,7 @@ def handle_failure(task: DistributedTask, error_msg: str, raw_task_json: str):
         print(f"⚠️ [{task.task_id}] Failed. Retry {task.retries}/{task.max_retries}. "
               f"Backing off for {backoff_seconds}s...")
         
-        # Add to our sorted set (Score = Epoch timestamp when it should run)
+        # Add to the sorted set (Score = Epoch timestamp when it should run)
         r.zadd(DELAYED_SET, {task.to_redis_json(): run_at_timestamp})
 
     # Always remove the original item from the processing tracking queue
@@ -74,6 +74,9 @@ def run_worker():
             
             # Success Cleanup
             task.status = TaskStatus.COMPLETED
+            
+            # Update the central hash so the API knows it succeeded
+            r.hset("tasks:metadata", task.task_id, task.to_redis_json())
             r.lrem(PROCESSING_QUEUE, 1, raw_task)
             
         except Exception as e:
